@@ -12,6 +12,20 @@ if env.SnowflakeHubCleanup then
     pcall(env.SnowflakeHubCleanup)
 end
 
+local connections = {} -- alle Events dieses Scripts, damit sie beim Beenden getrennt werden könnenlocal Luna = loadstring(game:HttpGet("https://raw.githubusercontent.com/Nebula-Softworks/Luna-Interface-Suite/refs/heads/main/source.lua", true))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+
+-- verhindert, dass mehrere Kopien des Scripts gleichzeitig laufen
+-- (sonst laufen die alten Schleifen weiter und teleportieren noch nach dem alten Ablauf)
+local env = (getgenv and getgenv()) or _G
+
+if env.SnowflakeHubCleanup then
+    pcall(env.SnowflakeHubCleanup)
+end
+
 local connections = {} -- alle Events dieses Scripts, damit sie beim Beenden getrennt werden können
 
 local autofarm = false
@@ -71,7 +85,7 @@ local FISH_CLICK_HEIGHT = -3 -- Höhe des Klickpunkts im Vergleich zur Mitte des
 local FISH_USE_SPLASH_SOUND = true -- true = an den Sounds erkennen, ob der Wurf gestartet oder fehlgeschlagen ist (braucht getnilinstances im Executor)
 local FISH_SPLASH_NAME = "Fishing Splash" -- Sound, der kommt, wenn der Wurf gestartet ist (liegt ohne Parent in nil)
 local FISH_FAIL_NAME = "Fishing Cast Fail" -- Sound, der kommt, wenn der Wurf fehlschlägt (liegt ohne Parent in nil)
-local FISH_SPLASH_TIMEOUT = 3 -- so lange wartet er nach dem Wurf auf einen der Sounds (in Sekunden)
+local FISH_SPLASH_TIMEOUT = 2 -- so lange wartet er nach dem Wurf auf Schnur, Sound oder Minispiel, sonst gilt der Wurf als fehlgeschlagen (in Sekunden; im Spiel kommt das Minispiel 0,5 bis 1 Sekunde nach einem guten Wurf)
 local FISH_CAST_RETRY = 0.5 -- so lange wartet er nach einem fehlgeschlagenen Wurf, bevor er neu auswirft (in Sekunden)
 local FISH_CLICK_MODE = "virtual" -- "virtual" = Klick an einem Bildschirmpunkt, "real" = Klick dort, wo dein Mauszeiger steht (wie im Original)
 local FISH_AREA_PATH = {"Environment", "PointOfInterest", "Fishing", "Untitled"} -- Angelbereich (Pfad ab workspace)
@@ -85,11 +99,11 @@ local FISH_ARENA_POSITION = nil -- optional: eigene Mitte der Fisch-Arena, z. B.
 local FISH_ARENA_RADIUS = 100 -- so weit darf er von FISH_ARENA_POSITION weg sein (nur wenn FISH_ARENA_POSITION gesetzt ist)
 
 local Window = Luna:CreateWindow({
-    Name = "German voice Hub",
+    Name = "German Voice Hub",
     Subtitle = "Autofarm",
     LogoID = "6031097225",
     LoadingEnabled = true,
-    LoadingTitle = "Snowflake Hub",
+    LoadingTitle = "German Voice Hub",
     LoadingSubtitle = "wird geladen...",
     ConfigSettings = {
         RootFolder = nil,
@@ -282,7 +296,7 @@ local function equipJetpack()
     local tool = char:FindFirstChild("Jetpack") or (backpack and backpack:FindFirstChild("Jetpack"))
 
     if not tool then
-        warn("[Snowflake Hub] Jetpack nicht gefunden (weder im Backpack noch im Charakter)")
+        warn("[German Voice Hub] Jetpack nicht gefunden (weder im Backpack noch im Charakter)")
         return nil
     end
 
@@ -1660,6 +1674,7 @@ local FISH_VISUAL_FOLDERS = {"FishingRopeVisuals", "FishingBaits"} -- Ordner in 
 local FISH_VISUAL_RADIUS = 60 -- so weit darf die Schnur von dir weg sein, um als deine zu zählen
 local FISH_LINE_GONE_RETRY = 1 -- ist die Schnur ohne Minispiel weg, wirft er nach so vielen Sekunden neu aus
 local FISH_EQUIP_DELAY = 1 -- so lange wartet er nach dem Ausrüsten der Angel, bevor er auswirft
+local FISH_LINE_TIMEOUT = 1 -- funktioniert die Schnur-Erkennung: kommt so lange (Sekunden) keine Schnur, gilt der Wurf als fehlgeschlagen
 
 local fishVisualWorks = false -- true, sobald eine Schnur einmal sicher erkannt wurde
 local fishSoundsMissingShown = false
@@ -1772,7 +1787,10 @@ local function waitForCastResult(before)
         print("[Fischen] Sounds nicht gefunden, der Wurf wird an der Schnur geprüft")
     end
 
-    while fishFarm and tick() - start < FISH_SPLASH_TIMEOUT do
+    -- wird die Schnur sicher erkannt, reicht eine kurze Wartezeit (sie erscheint sofort nach einem guten Wurf)
+    local timeout = fishVisualWorks and FISH_LINE_TIMEOUT or FISH_SPLASH_TIMEOUT
+
+    while fishFarm and tick() - start < timeout do
         -- Fehlschlag-Sound? Dann ist der Wurf fehlgeschlagen.
         if failKnown and soundPlayed(sounds.fail, start) then
             if FISH_DEBUG then
@@ -1844,7 +1862,7 @@ end
 
 local function startFishFarm()
     if not canClick() then
-        warn("[Snowflake Hub] Fischen: Es gibt keine Möglichkeit zu klicken (weder VirtualInputManager noch mouse1press/mouse1release)")
+        warn("[German Voice Hub] Fischen: Es gibt keine Möglichkeit zu klicken (weder VirtualInputManager noch mouse1press/mouse1release)")
         return
     end
 
@@ -1860,7 +1878,7 @@ local function startFishFarm()
     end)
 
     task.spawn(function()
-        print("[Snowflake Hub] Predictive Auto Fish enabled (Klickmodus: " .. FISH_CLICK_MODE .. ", Steuerung: " .. (FISH_SMOOTH and "gleichmäßig" or "wie im Original") .. ")")
+        print("[German Voice Hub] Predictive Auto Fish enabled (Klickmodus: " .. FISH_CLICK_MODE .. ", Steuerung: " .. (FISH_SMOOTH and "gleichmäßig" or "wie im Original") .. ")")
 
         local nextCast = 0 -- ab dann darf die Angel (wieder) ausgeworfen werden
         local castStartedAt = 0 -- Zeitpunkt, an dem der Wurf gestartet ist (Wurf-Sound), 0 = kein Wurf läuft
@@ -2050,7 +2068,7 @@ local function startFishFarm()
         end
 
         releaseMouse()
-        print("[Snowflake Hub] Auto Fish stopped")
+        print("[German Voice Hub] Auto Fish stopped")
     end)
 end
 
@@ -2068,10 +2086,34 @@ FarmTab:CreateToggle({
     end
 }, "FishAutofarm")
 
--- ==================== ANTI-AFK ====================
+-- ==================== EINSTELLUNGEN ====================
+-- Eigener Tab mit Anti-AFK, Auto-Reload, Rejoin, Server Hop und Configs.
+
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+
+local SettingsTab = Window:CreateTab({
+    Name = "Einstellungen",
+    Icon = "settings",
+    ImageSource = "Material",
+    ShowTitle = true
+})
+
+-- kleine Benachrichtigung oben rechts
+local function notify(title, content, icon)
+    pcall(function()
+        Luna:Notification({
+            Title = title,
+            Content = content,
+            Icon = icon or "info",
+            ImageSource = "Material"
+        })
+    end)
+end
+
+-- ---------- Anti-AFK ----------
 -- Verhindert den Roblox-Rauswurf wegen Inaktivität (nach etwa 20 Minuten ohne Eingabe).
 -- Wenn Roblox "Idled" meldet, wird ein virtueller Klick ausgelöst.
--- Er ist beim Start schon an und lässt sich mit dem Toggle ausschalten.
 
 local antiAfk = true
 local VirtualUser = game:GetService("VirtualUser")
@@ -2087,7 +2129,7 @@ table.insert(connections, player.Idled:Connect(function()
     end)
 end))
 
-FarmTab:CreateToggle({
+SettingsTab:CreateToggle({
     Name = "Anti-AFK",
     Description = "Verhindert den Rauswurf wegen Inaktivität (nach ca. 20 Minuten)",
     CurrentValue = true,
@@ -2095,6 +2137,406 @@ FarmTab:CreateToggle({
         antiAfk = Value
     end
 }, "AntiAFK")
+
+-- ---------- Hub-Nutzer erkennen ----------
+-- Scripts anderer Spieler kann man nicht sehen. Deshalb spielt jede Kopie des Hubs auf dem
+-- eigenen Charakter eine unsichtbare Marker-Animation ab (Gewicht fast 0). Animationen des
+-- eigenen Charakters werden an alle Spieler übertragen: Sieht dein Hub diese Animation bei
+-- einem anderen Spieler, benutzt der auch den Hub (mit dieser oder einer neueren Version).
+-- Nur der Owner (OWNER_ID) bekommt die Meldungen. Alle anderen Kopien senden nur die
+-- Marker-Animation, damit der Owner sie erkennt, zeigen selbst aber nichts an.
+
+local HUB_MARKER_ID = "rbxassetid://9203476581" -- Erkennungsmerkmal, in allen Kopien gleich lassen
+local OWNER_ID = 1240663944 -- nur dieser Spieler bekommt die Hub-Nutzer-Meldungen
+local isOwner = player.UserId == OWNER_ID
+
+local detectHubUsers = true
+local markerTrack = nil
+local announcedUsers = {} -- jeder Spieler wird nur einmal gemeldet
+
+local function stopMarker()
+    local track = markerTrack
+    markerTrack = nil
+
+    if track then
+        pcall(function()
+            track:Stop(0)
+        end)
+    end
+end
+
+local function playMarker(character)
+    if not detectHubUsers or not character then
+        return
+    end
+
+    task.spawn(function()
+        local humanoid = character:WaitForChild("Humanoid", 10)
+        local animator = humanoid and humanoid:WaitForChild("Animator", 10)
+
+        if not animator or not detectHubUsers or character ~= player.Character then
+            return
+        end
+
+        stopMarker()
+
+        local animation = Instance.new("Animation")
+        animation.AnimationId = HUB_MARKER_ID
+
+        local ok, track = pcall(function()
+            return animator:LoadAnimation(animation)
+        end)
+
+        if not ok or not track then
+            return
+        end
+
+        track.Priority = Enum.AnimationPriority.Core
+        track.Looped = true
+        track:Play(0, 0.001, 1) -- fast kein Gewicht: verändert die Bewegung nicht sichtbar
+        markerTrack = track
+
+        -- falls das Spiel alle Animationen stoppt: neu starten
+        track.Stopped:Connect(function()
+            if markerTrack == track and detectHubUsers and character == player.Character then
+                task.wait(1)
+                if markerTrack == track then
+                    playMarker(character)
+                end
+            end
+        end)
+    end)
+end
+
+local function isMarkerTrack(track)
+    local ok, id = pcall(function()
+        return track.Animation.AnimationId
+    end)
+
+    return ok and id == HUB_MARKER_ID
+end
+
+local function announceHubUser(plr)
+    if announcedUsers[plr] or not detectHubUsers then
+        return
+    end
+
+    announcedUsers[plr] = true
+    notify("Hub-Nutzer", plr.DisplayName .. " (@" .. plr.Name .. ") benutzt auch den German Voice Hub", "group")
+end
+
+local function watchCharacter(plr, character)
+    task.spawn(function()
+        local humanoid = character:WaitForChild("Humanoid", 10)
+        local animator = humanoid and humanoid:WaitForChild("Animator", 10)
+
+        if not animator then
+            return
+        end
+
+        table.insert(connections, animator.AnimationPlayed:Connect(function(track)
+            if isMarkerTrack(track) then
+                announceHubUser(plr)
+            end
+        end))
+
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if isMarkerTrack(track) then
+                announceHubUser(plr)
+                break
+            end
+        end
+    end)
+end
+
+local function watchPlayer(plr)
+    if plr == player then
+        return
+    end
+
+    if plr.Character then
+        watchCharacter(plr, plr.Character)
+    end
+
+    table.insert(connections, plr.CharacterAdded:Connect(function(character)
+        watchCharacter(plr, character)
+    end))
+end
+
+-- nur der Owner beobachtet die anderen Spieler und bekommt die Meldungen
+if isOwner then
+    for _, plr in ipairs(Players:GetPlayers()) do
+        watchPlayer(plr)
+    end
+
+    table.insert(connections, Players.PlayerAdded:Connect(watchPlayer))
+    table.insert(connections, Players.PlayerRemoving:Connect(function(plr)
+        announcedUsers[plr] = nil
+    end))
+end
+
+-- eigene Markierung, auch nach jedem Respawn (jede Kopie sendet sie, damit der Owner sie sieht)
+playMarker(player.Character)
+table.insert(connections, player.CharacterAdded:Connect(playMarker))
+
+-- der Toggle ist nur für den Owner sinnvoll, nur er bekommt ja Meldungen
+if isOwner then
+    SettingsTab:CreateToggle({
+        Name = "Hub-Nutzer erkennen",
+        Description = "Meldet dir, wenn andere Spieler auf dem Server den Hub benutzen",
+        CurrentValue = true,
+        Callback = function(Value)
+            detectHubUsers = Value
+
+            if Value then
+                playMarker(player.Character)
+            else
+                stopMarker()
+            end
+        end
+    }, "DetectHubUsers")
+end
+
+-- ---------- Auto-Reload nach Teleport ----------
+-- Lädt das Script automatisch neu, wenn du per Rejoin, Server Hop oder einem anderen
+-- Teleport im Spiel auf einen neuen Server kommst (braucht queue_on_teleport im Executor).
+-- Woher das Script geladen wird:
+--   RELOAD_URL gesetzt  -> per HttpGet von dieser Adresse
+--   sonst               -> per readfile aus der ersten vorhandenen Datei in RELOAD_FILES
+--                          (workspace-Ordner deines Executors)
+-- Startest du Roblox neu oder trittst über die Webseite/App bei, ist das kein Teleport:
+-- dafür das Script in den autoexec-Ordner deines Executors legen.
+
+local RELOAD_URL = "https://raw.githubusercontent.com/K0RoS3nPa1/GV-lua/refs/heads/main/lua" -- leer = Datei im workspace benutzen
+local RELOAD_FILES = { -- Dateinamen im workspace-Ordner, die erste vorhandene wird geladen
+    "GermanVoiceHub.lua",
+    "Gv autofarm.lua",
+    "Gv autofarm.txt",
+}
+
+-- prüft jetzt schon, ob eine der Dateien da ist (nil = unbekannt, z. B. kein isfile)
+local function findReloadFile()
+    if not isfile then
+        return nil
+    end
+
+    for _, name in ipairs(RELOAD_FILES) do
+        local ok, exists = pcall(isfile, name)
+        if ok and exists then
+            return name
+        end
+    end
+
+    return false
+end
+
+local autoReload = true
+local reloadQueued = false
+
+local queueTeleport = queue_on_teleport
+    or queueonteleport
+    or (syn and syn.queue_on_teleport)
+    or (fluxus and fluxus.queue_on_teleport)
+
+-- Code, der nach dem Teleport auf dem neuen Server ausgeführt wird
+local function getReloadCode()
+    local loader
+
+    if RELOAD_URL ~= "" then
+        loader = string.format("loadstring(game:HttpGet(%q, true))()", RELOAD_URL)
+    else
+        local quoted = {}
+        for _, name in ipairs(RELOAD_FILES) do
+            table.insert(quoted, string.format("%q", name))
+        end
+
+        loader = "local files = {" .. table.concat(quoted, ", ") .. "} "
+            .. "for _, f in ipairs(files) do "
+            .. "if isfile and isfile(f) then loadstring(readfile(f))() return end "
+            .. "end "
+            .. "warn('[German Voice Hub] Auto-Reload: keine Script-Datei im workspace gefunden')"
+    end
+
+    return "if not game:IsLoaded() then game.Loaded:Wait() end task.wait(1) " .. loader
+end
+
+-- merkt das Neuladen für den nächsten Teleport vor (einmal pro Teleport)
+local function queueReload()
+    if not autoReload or reloadQueued then
+        return
+    end
+
+    if not queueTeleport then
+        notify("Auto-Reload", "Dein Executor hat kein queue_on_teleport, der Hub lädt nicht neu", "error")
+        return
+    end
+
+    if RELOAD_URL == "" and findReloadFile() == false then
+        notify("Auto-Reload", "Keine Script-Datei im workspace gefunden (" .. table.concat(RELOAD_FILES, ", ") .. ")", "error")
+    end
+
+    reloadQueued = true
+    pcall(queueTeleport, getReloadCode())
+end
+
+table.insert(connections, player.OnTeleport:Connect(function(state)
+    if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
+        queueReload()
+    elseif state == Enum.TeleportState.Failed then
+        reloadQueued = false
+    end
+end))
+
+table.insert(connections, TeleportService.TeleportInitFailed:Connect(function(plr, result, message)
+    if plr == player then
+        reloadQueued = false
+        notify("Teleport fehlgeschlagen", tostring(message ~= "" and message or result), "error")
+    end
+end))
+
+SettingsTab:CreateToggle({
+    Name = "Auto-Reload nach Teleport",
+    Description = queueTeleport
+        and "Lädt den Hub nach Rejoin oder Server Hop automatisch neu"
+        or "Dein Executor hat kein queue_on_teleport, Auto-Reload geht nicht",
+    CurrentValue = true,
+    Callback = function(Value)
+        autoReload = Value
+    end
+}, "AutoReload")
+
+-- ---------- Rejoin ----------
+local function rejoin()
+    notify("Rejoin", "Du trittst dem Server neu bei...", "refresh")
+    queueReload()
+
+    task.wait(1)
+
+    -- allein auf dem Server: neuer Server (der alte schließt sich), sonst derselbe Server
+    if #Players:GetPlayers() <= 1 then
+        TeleportService:Teleport(game.PlaceId, player)
+    else
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+    end
+end
+
+SettingsTab:CreateButton({
+    Name = "Rejoin",
+    Description = "Tritt demselben Server neu bei (allein auf dem Server: neuer Server) und lädt den Hub neu",
+    Callback = function()
+        task.spawn(rejoin)
+    end
+})
+
+-- ---------- Server Hop ----------
+local hopMaxPlayers = 75 -- Server mit höchstens so vielen Spielern
+local hopBusy = false
+
+local function serverHop()
+    if hopBusy then
+        return
+    end
+
+    hopBusy = true
+    notify("Server Hop", "Suche einen Server mit höchstens " .. hopMaxPlayers .. " Spielern...", "search")
+
+    local candidates = {}
+    local cursor = nil
+
+    -- bis zu 5 Seiten der Serverliste durchsuchen (je 100 Server)
+    for _ = 1, 5 do
+        -- wenig erlaubte Spieler: leere Server zuerst, sonst volle zuerst (mehr Auswahl in der Nähe der Grenze)
+        local order = hopMaxPlayers <= 20 and "Asc" or "Desc"
+        local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=" .. order .. "&limit=100"
+
+        if cursor then
+            url = url .. "&cursor=" .. cursor
+        end
+
+        local ok, data = pcall(function()
+            return HttpService:JSONDecode(game:HttpGet(url))
+        end)
+
+        if not ok or type(data) ~= "table" or type(data.data) ~= "table" then
+            break
+        end
+
+        for _, server in ipairs(data.data) do
+            local playing = tonumber(server.playing) or 0
+            local maxPlayers = tonumber(server.maxPlayers) or 0
+
+            if server.id ~= game.JobId and playing < maxPlayers and playing <= hopMaxPlayers then
+                table.insert(candidates, server.id)
+            end
+        end
+
+        cursor = data.nextPageCursor
+
+        if #candidates >= 20 or not cursor then
+            break
+        end
+
+        task.wait(0.5)
+    end
+
+    if #candidates == 0 then
+        notify("Server Hop", "Kein freier Server mit höchstens " .. hopMaxPlayers .. " Spielern gefunden", "error")
+        hopBusy = false
+        return
+    end
+
+    local serverId = candidates[math.random(1, #candidates)]
+
+    notify("Server Hop", "Server gefunden, wechsle...", "travel_explore")
+    queueReload()
+
+    task.wait(1)
+
+    local ok, err = pcall(function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, serverId, player)
+    end)
+
+    if not ok then
+        notify("Server Hop", "Teleport fehlgeschlagen: " .. tostring(err), "error")
+    end
+
+    hopBusy = false
+end
+
+SettingsTab:CreateSlider({
+    Name = "Max. Spieler beim Server Hop",
+    Range = {1, 75},
+    Increment = 1,
+    CurrentValue = hopMaxPlayers,
+    Callback = function(Value)
+        hopMaxPlayers = Value
+    end
+}, "HopMaxPlayers")
+
+SettingsTab:CreateButton({
+    Name = "Server Hop",
+    Description = "Wechselt auf einen anderen Server (Spielerzahl über den Regler oben)",
+    Callback = function()
+        task.spawn(serverHop)
+    end
+})
+
+-- ---------- Configs und Themes ----------
+-- Configs speichern/laden (Luna legt sie im Ordner "GermanvoiceHub" ab)
+pcall(function()
+    SettingsTab:BuildConfigSection()
+end)
+
+local ThemeTab = Window:CreateTab({
+    Name = "Theme",
+    Icon = "palette",
+    ImageSource = "Material",
+    ShowTitle = true
+})
+
+pcall(function()
+    ThemeTab:BuildThemeSection()
+end)
 
 -- ==================== AUFRÄUMEN ====================
 -- Wird beim nächsten Start des Scripts aufgerufen und beendet diese Kopie:
@@ -2106,6 +2548,8 @@ env.SnowflakeHubCleanup = function()
     fishFarm = false
     presentMode = false
     antiAfk = false
+    detectHubUsers = false
+    pcall(stopMarker)
 
     for _, c in ipairs(connections) do
         c:Disconnect()
