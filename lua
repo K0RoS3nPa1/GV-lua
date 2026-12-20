@@ -635,14 +635,45 @@ local function findPresentPrompt(obj)
     return obj:FindFirstChildWhichIsA("ProximityPrompt", true)
 end
 
+-- sucht den Geschenke-Ordner irgendwo in workspace (er muss nicht direkt darin liegen)
+-- der Fund wird gemerkt; fehlt er, wird höchstens alle 2 Sekunden neu gesucht
+local presentFolder = nil
+local presentFolderLastSearch = 0
+
+local function findPresentFolder()
+    if presentFolder and presentFolder.Parent and presentFolder:IsDescendantOf(workspace) then
+        return presentFolder
+    end
+
+    presentFolder = nil
+
+    if tick() - presentFolderLastSearch < 2 then
+        return nil
+    end
+
+    presentFolderLastSearch = tick()
+    -- 1. workspace.Runtime.SantaPresents (dort liegt er im Spiel), 2. direkt in workspace, 3. irgendwo in workspace
+    local runtime = workspace:FindFirstChild("Runtime")
+
+    presentFolder = (runtime and runtime:FindFirstChild(PRESENT_FOLDER))
+        or workspace:FindFirstChild(PRESENT_FOLDER)
+        or workspace:FindFirstChild(PRESENT_FOLDER, true)
+
+    if presentFolder and PRESENT_SEARCH_DEBUG then
+        print("[Geschenke] Ordner gefunden: " .. presentFolder:GetFullName())
+    end
+
+    return presentFolder
+end
+
 -- liefert alle vorhandenen Geschenke, das nächste zuerst
 -- (es wird NICHT mehr vorausgesetzt, dass der Prompt schon geladen oder aktiv ist)
 local function getPresents()
     local list = {}
-    local folder = workspace:FindFirstChild(PRESENT_FOLDER)
+    local folder = findPresentFolder()
 
     if not folder then
-        presentDebug("Ordner workspace." .. PRESENT_FOLDER .. " nicht gefunden")
+        presentDebug("Ordner " .. PRESENT_FOLDER .. " nirgends in workspace gefunden")
         return list
     end
 
