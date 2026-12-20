@@ -1647,36 +1647,157 @@ local function soundPlayed(entry, since)
     return ok and playing == true
 end
 
--- wartet nach dem Wurf auf einen der Sounds
--- true = Wurf gestartet (oder nicht prüfbar), false = Wurf fehlgeschlagen oder abgebrochen
-local function waitForSplash(timeout)
-    if not FISH_USE_SPLASH_SOUND or not getnilinstances then
+-- ---------- Schnur erkennen (workspace.Runtime.FishingRopeVisuals / FishingBaits) ----------
+-- Ist die Angel draußen, liegt dort ein Objekt (Schnur bzw. Köder). Daran sieht er,
+-- ob der Wurf geklappt hat und ob die Schnur wieder eingeholt wurde.
+-- Die Objekte aller Spieler liegen dort, deshalb zählt nur eins, das dir gehört
+-- oder bei dem du der nächste Spieler bist.
+-- Erst wenn eine Schnur einmal sicher erkannt wurde, verlässt er sich darauf
+-- (sonst verhält er sich wie vorher, damit er nicht ständig neu auswirft).
+
+local FISH_USE_LINE_VISUAL = true -- true = Wurf an der Schnur erkennen
+local FISH_VISUAL_FOLDERS = {"FishingRopeVisuals", "FishingBaits"} -- Ordner in workspace.Runtime
+local FISH_VISUAL_RADIUS = 60 -- so weit darf die Schnur von dir weg sein, um als deine zu zählen
+local FISH_LINE_GONE_RETRY = 1 -- ist die Schnur ohne Minispiel weg, wirft er nach so vielen Sekunden neu aus
+local FISH_EQUIP_DELAY = 1 -- so lange wartet er nach dem Ausrüsten der Angel, bevor er auswirft
+
+local fishVisualWorks = false -- true, sobald eine Schnur einmal sicher erkannt wurde
+local fishSoundsMissingShown = false
+
+-- alle Schnur-/Köder-Objekte aller Spieler
+local function getFishVisualObjects()
+    local set = {}
+    local runtime = workspace:FindFirstChild("Runtime")
+
+    if not runtime then
+        return set
+    end
+
+    for _, name in ipairs(FISH_VISUAL_FOLDERS) do
+        local folder = runtime:FindFirstChild(name)
+
+        if folder then
+            for _, child in ipairs(folder:GetChildren()) do
+                set[child] = true
+            end
+        end
+    end
+
+    return set
+end
+
+-- Position eines Schnur-/Köder-Objekts
+local function fishVisualPosition(obj)
+    if obj:IsA("BasePart") then
+        return obj.Position
+    elseif obj:IsA("Model") then
+        return obj:GetPivot().Position
+    elseif obj:IsA("Attachment") then
+        return obj.WorldPosition
+    end
+
+    local part = obj:FindFirstChildWhichIsA("BasePart", true)
+    if part then
+        return part.Position
+    end
+
+    local att = obj:FindFirstChildWhichIsA("Attachment", true)
+    if att then
+        return att.WorldPosition
+    end
+
+    return nil
+end
+
+-- gehört die Schnur dir? (Name/ID darin oder du bist der nächste Spieler)
+local function isMyFishVisual(obj)
+    if belongsToMe(obj) then
         return true
     end
 
+    local char = player.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local pos = fishVisualPosition(obj)
+
+    if not root or not pos then
+        return false
+    end
+
+    local myDistance = (pos - root.Position).Magnitude
+
+    if myDistance > FISH_VISUAL_RADIUS then
+        return false
+    end
+
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other ~= player then
+            local otherRoot = other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+
+            if otherRoot and (pos - otherRoot.Position).Magnitude < myDistance then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- deine Schnur, die neu ist (nicht in "before"); ohne "before": irgendeine deiner Schnüre
+local function findMyFishVisual(before)
+    for obj in pairs(getFishVisualObjects()) do
+        if obj.Parent and not (before and before[obj]) and isMyFishVisual(obj) then
+            return obj
+        end
+    end
+
+    return nil
+end
+
+-- wartet nach dem Wurf, ob er geklappt hat
+-- gibt true (und die Schnur, falls erkannt) zurück, wenn der Wurf läuft oder nicht prüfbar ist,
+-- false, wenn er fehlgeschlagen ist
+local function waitForCastResult(before)
     local start = tick()
 
-    hookSounds()
-
-    local splashKnown = sounds.splash.sound ~= nil
-    local failKnown = sounds.fail.sound ~= nil
-
-    if not splashKnown and not failKnown then
-        if FISH_DEBUG then
-            print("[Fischen] Sounds nicht gefunden, der Wurf wird ohne Sound geprüft")
-        end
-
-        return true
+    local useSound = FISH_USE_SPLASH_SOUND and getnilinstances ~= nil
+    if useSound then
+        hookSounds()
     end
 
-    while fishFarm and tick() - start < timeout do
+    local splashKnown = useSound and sounds.splash.sound ~= nil
+    local failKnown = useSound and sounds.fail.sound ~= nil
+
+    if useSound and not splashKnown and not failKnown and FISH_DEBUG and not fishSoundsMissingShown then
+        fishSoundsMissingShown = true
+        print("[Fischen] Sounds nicht gefunden, der Wurf wird an der Schnur geprüft")
+    end
+
+    while fishFarm and tick() - start < FISH_SPLASH_TIMEOUT do
         -- Fehlschlag-Sound? Dann ist der Wurf fehlgeschlagen.
         if failKnown and soundPlayed(sounds.fail, start) then
             if FISH_DEBUG then
                 print("[Fischen] Fehlschlag-Sound: Wurf fehlgeschlagen")
             end
-
             return false
+        end
+
+        -- neue Schnur von dir? Dann ist der Wurf draußen.
+        if FISH_USE_LINE_VISUAL then
+            local visual = findMyFishVisual(before)
+
+            if visual then
+                if not fishVisualWorks then
+                    fishVisualWorks = true
+
+                    if FISH_DEBUG then
+                        print("[Fischen] Schnur erkannt (" .. visual:GetFullName() .. "), ab jetzt wird der Wurf daran geprüft")
+                    end
+                elseif FISH_DEBUG then
+                    print("[Fischen] Schnur ist draußen")
+                end
+
+                return true, visual
+            end
         end
 
         -- Wurf-Sound? Dann ist der Wurf gestartet.
@@ -1684,7 +1805,6 @@ local function waitForSplash(timeout)
             if FISH_DEBUG then
                 print("[Fischen] Wurf-Sound: Wurf gestartet")
             end
-
             return true
         end
 
@@ -1700,6 +1820,14 @@ local function waitForSplash(timeout)
         return false
     end
 
+    -- Schnur-Erkennung funktioniert und es kam keine Schnur: Wurf fehlgeschlagen
+    if fishVisualWorks then
+        if FISH_DEBUG then
+            print("[Fischen] Keine Schnur nach dem Wurf: fehlgeschlagen, werfe neu aus")
+        end
+        return false
+    end
+
     if splashKnown then
         -- der Wurf-Sound kam nicht: Wurf abgebrochen, beim nächsten Mal Sounds neu suchen
         unhookSounds()
@@ -1707,11 +1835,10 @@ local function waitForSplash(timeout)
         if FISH_DEBUG then
             print("[Fischen] Kein Wurf-Sound: Wurf abgebrochen")
         end
-
         return false
     end
 
-    -- nur der Fehlschlag-Sound ist bekannt und er kam nicht: der Wurf läuft
+    -- nichts prüfbar: annehmen, dass der Wurf läuft
     return true
 end
 
@@ -1738,6 +1865,9 @@ local function startFishFarm()
         local nextCast = 0 -- ab dann darf die Angel (wieder) ausgeworfen werden
         local castStartedAt = 0 -- Zeitpunkt, an dem der Wurf gestartet ist (Wurf-Sound), 0 = kein Wurf läuft
         local minigameEndedAt = 0 -- Zeitpunkt, an dem das letzte Minispiel zu Ende war, 0 = noch keins gespielt
+        local castVisual = nil -- deine Schnur vom letzten Wurf (wenn erkannt)
+        local rodSince = nil -- seit wann die Angel ausgerüstet ist
+        local firstCast = true -- beim ersten Wurf prüfen, ob die Schnur schon draußen ist
 
         while fishFarm do
             local regionFrame, fishLabel = getMinigame()
@@ -1746,13 +1876,15 @@ local function startFishFarm()
                 -- Minispiel läuft
                 if FISH_DEBUG then
                     if castStartedAt > 0 then
-                        print(string.format("[Fischen] Minispiel kam %.1f Sekunden nach dem Wurf-Sound", tick() - castStartedAt))
+                        print(string.format("[Fischen] Minispiel kam %.1f Sekunden nach dem Wurf", tick() - castStartedAt))
                     end
 
                     print("[Fischen] Minispiel läuft: " .. regionFrame:GetFullName() .. " und " .. fishLabel:GetFullName())
                 end
 
                 castStartedAt = 0
+                castVisual = nil
+                firstCast = false
 
                 local lastRegionY
                 local lastFishY
@@ -1847,30 +1979,69 @@ local function startFishFarm()
                     print("[Fischen] Minispiel vorbei, neuer Wurf in " .. FISH_CAST_DELAY .. " Sekunden")
                 end
             else
+                -- seit wann ist die Angel ausgerüstet? (direkt nach dem Ausrüsten klappt der Wurf oft nicht)
+                if isRodEquipped() then
+                    rodSince = rodSince or tick()
+                else
+                    rodSince = nil
+                end
+
+                -- Schnur war draußen und ist ohne Minispiel wieder weg: gleich neu auswerfen
+                if castVisual and not castVisual.Parent then
+                    castVisual = nil
+                    castStartedAt = 0
+                    nextCast = math.min(nextCast, tick() + FISH_LINE_GONE_RETRY)
+
+                    if FISH_DEBUG then
+                        print("[Fischen] Schnur ist ohne Minispiel weg, werfe gleich neu aus")
+                    end
+                end
+
                 -- kein Minispiel: Angel auswerfen, wenn es Zeit ist und alles passt
                 if FISH_AUTO_CAST
                     and tick() >= nextCast
                     and not autofarm
                     and not presentMode
                     and isInFishArena()
-                    and isRodEquipped() then
-                    if FISH_DEBUG and minigameEndedAt > 0 then
-                        print(string.format("[Fischen] Wurf %.1f Sekunden nach dem Minispiel", tick() - minigameEndedAt))
-                    end
+                    and rodSince
+                    and tick() - rodSince >= FISH_EQUIP_DELAY then
+                    -- beim Start: ist deine Schnur schon draußen, nicht klicken (sonst holt er sie ein)
+                    local existing = firstCast and FISH_USE_LINE_VISUAL and findMyFishVisual(nil)
+                    firstCast = false
 
-                    minigameEndedAt = 0
-
-                    castLine()
-
-                    if waitForSplash(FISH_SPLASH_TIMEOUT) then
-                        -- Wurf gestartet: ab jetzt FISH_CAST_TIMEOUT Sekunden auf das Minispiel warten,
-                        -- danach wirft er neu aus
+                    if existing then
+                        castVisual = existing
                         castStartedAt = tick()
                         nextCast = castStartedAt + FISH_CAST_TIMEOUT
+
+                        if FISH_DEBUG then
+                            print("[Fischen] Schnur ist schon draußen, warte auf das Minispiel")
+                        end
                     else
-                        -- Wurf fehlgeschlagen oder abgebrochen: gleich neu auswerfen
-                        castStartedAt = 0
-                        nextCast = tick() + FISH_CAST_RETRY
+                        if FISH_DEBUG and minigameEndedAt > 0 then
+                            print(string.format("[Fischen] Wurf %.1f Sekunden nach dem Minispiel", tick() - minigameEndedAt))
+                        end
+
+                        minigameEndedAt = 0
+
+                        local before = getFishVisualObjects()
+
+                        castLine()
+
+                        local ok, visual = waitForCastResult(before)
+
+                        if ok then
+                            -- Wurf gestartet: ab jetzt FISH_CAST_TIMEOUT Sekunden auf das Minispiel warten,
+                            -- danach wirft er neu aus (oder früher, wenn die Schnur verschwindet)
+                            castStartedAt = tick()
+                            castVisual = visual
+                            nextCast = castStartedAt + FISH_CAST_TIMEOUT
+                        else
+                            -- Wurf fehlgeschlagen oder abgebrochen: gleich neu auswerfen
+                            castStartedAt = 0
+                            castVisual = nil
+                            nextCast = tick() + FISH_CAST_RETRY
+                        end
                     end
                 end
 
