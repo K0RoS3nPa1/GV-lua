@@ -536,8 +536,9 @@ local function getPromptPosition(prompt)
     return nil
 end
 
-local PRESENT_STRICT_NAMES = false -- true = nur Present1, Present2, ... mit Prompt "OpenPrompt"; false = jeder aktive Prompt im Ordner zählt
-local PRESENT_SEARCH_DEBUG = true -- true = schreibt alle 5 Sekunden in die Konsole (F9), was die Geschenksuche findet
+local PRESENT_STRICT_NAMES = false -- true = nur Present1, Present2, ... (und PresentBag); false = jedes Model/Part direkt im Ordner zählt
+local PRESENT_SEARCH_DEBUG = true -- true = schreibt in die Konsole (F9), was die Geschenksuche findet
+local PRESENT_LOAD_TIMEOUT = 3 -- so lange wartet er nach dem Teleport, bis der Prompt geladen und aktiv ist (Sekunden)
 local presentLastDebug = 0
 
 -- schreibt (höchstens alle 5 Sekunden) in die Konsole, was die Suche gefunden hat
@@ -548,10 +549,96 @@ local function presentDebug(text)
     end
 end
 
--- liefert die OpenPrompts aller vorhandenen Geschenke (und des PresentBag), das nächste zuerst
-local function getPresentPrompts()
+-- zählt dieses Objekt als Geschenk?
+local function isPresentObject(obj)
+    if not (obj:IsA("Model") or obj:IsA("BasePart")) then
+        return false
+    end
+
+    if obj.Name == "PresentBag" then
+        return COLLECT_BAG
+    end
+
+    if PRESENT_STRICT_NAMES then
+        return string.match(obj.Name, "^Present%d+$") ~= nil
+    end
+
+    return true
+end
+
+local PRESENT_LAND_TIMEOUT = 6 -- so lange wartet er höchstens, bis ein fallendes Geschenk gelandet ist (Sekunden)
+local PRESENT_LAND_SPEED = 2 -- unter dieser Geschwindigkeit (Studs pro Sekunde) gilt ein Geschenk als gelandet
+
+-- ein geladenes Teil des Geschenks (nil, wenn noch nichts davon geladen ist)
+local function getPresentPart(obj)
+    if obj:IsA("BasePart") then
+        return obj
+    end
+
+    return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- Position des Geschenks selbst
+-- 1. ist ein Teil geladen: dessen echte Position (die folgt dem Geschenk, auch wenn es fällt)
+-- 2. sonst der Pivot des Models (klappt auch bei einer leeren Hülle, ist bei abgeworfenen
+--    Geschenken aber oft noch die Stelle, an der sie abgeworfen wurden)
+local function getPresentPosition(obj)
+    local part = getPresentPart(obj)
+
+    if part then
+        return part.Position
+    end
+
+    local ok, cf = pcall(function()
+        return obj:GetPivot()
+    end)
+
+    if ok and cf then
+        return cf.Position
+    end
+
+    return nil
+end
+
+-- fällt das Geschenk gerade noch? (nur prüfbar, wenn ein Teil geladen ist)
+local function isPresentFalling(obj)
+    local part = getPresentPart(obj)
+
+    return part ~= nil and part.AssemblyLinearVelocity.Magnitude > PRESENT_LAND_SPEED
+end
+
+-- wartet, bis das Geschenk gelandet ist (oder verschwindet oder die Zeit um ist)
+local function waitForLanding(obj)
+    if not isPresentFalling(obj) then
+        return
+    end
+
+    if PRESENT_SEARCH_DEBUG then
+        print("[Geschenke] " .. obj.Name .. " fällt noch, warte auf die Landung")
+    end
+
+    local start = tick()
+
+    while presentFarm and obj.Parent and isPresentFalling(obj) and tick() - start < PRESENT_LAND_TIMEOUT do
+        task.wait(0.1)
+    end
+end
+
+-- sucht den Prompt im Geschenk (erst "OpenPrompt", sonst irgendeinen ProximityPrompt)
+local function findPresentPrompt(obj)
+    local prompt = obj:FindFirstChild(PRESENT_PROMPT, true)
+
+    if prompt and prompt:IsA("ProximityPrompt") then
+        return prompt
+    end
+
+    return obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+end
+
+-- liefert alle vorhandenen Geschenke, das nächste zuerst
+-- (es wird NICHT mehr vorausgesetzt, dass der Prompt schon geladen oder aktiv ist)
+local function getPresents()
     local list = {}
-    local seen = {}
     local folder = workspace:FindFirstChild(PRESENT_FOLDER)
 
     if not folder then
@@ -559,77 +646,112 @@ local function getPresentPrompts()
         return list
     end
 
-    local total, disabled, ignored = 0, 0, 0
-
-    -- Einträge von Prompts aufräumen, die es nicht mehr gibt
+    -- Einträge von Geschenken aufräumen, die es nicht mehr gibt
     for p in pairs(presentTried) do
         if not p.Parent then
             presentTried[p] = nil
         end
     end
 
-    -- prüft einen gefundenen Prompt und nimmt ihn in die Liste auf
-    local function consider(prompt)
-        if seen[prompt] then
-            return
+    -- Kinder des Ordners (und eine Ebene tiefer, falls dort Unterordner sind)
+    local candidates = {}
+
+    for _, child in ipairs(folder:GetChildren()) do
+        if child:IsA("Folder") then
+            for _, sub in ipairs(child:GetChildren()) do
+                table.insert(candidates, sub)
+            end
+        else
+            table.insert(candidates, child)
         end
-
-        seen[prompt] = true
-        total = total + 1
-
-        if not prompt.Enabled then
-            disabled = disabled + 1
-            return
-        end
-
-        local tried = presentTried[prompt]
-
-        if tried and tick() - tried < PRESENT_IGNORE_TIME then
-            ignored = ignored + 1
-            return
-        end
-
-        table.insert(list, prompt)
     end
 
-    for _, obj in ipairs(folder:GetDescendants()) do
-        if PRESENT_STRICT_NAMES then
-            -- Present1, Present2, ... und (wenn gewünscht) PresentBag, egal ob Model oder Part
-            local isPresent = string.match(obj.Name, "^Present%d+$") or (COLLECT_BAG and obj.Name == "PresentBag")
+    local total, ignored = 0, 0
 
-            if isPresent then
-                local prompt = obj:FindFirstChild(PRESENT_PROMPT, true)
+    for _, obj in ipairs(candidates) do
+        if isPresentObject(obj) then
+            total = total + 1
 
-                if prompt and prompt:IsA("ProximityPrompt") then
-                    consider(prompt)
-                end
-            end
-        elseif obj:IsA("ProximityPrompt") then
-            -- jeder Prompt im Ordner, egal wie Geschenk und Prompt heißen
-            -- (das PresentBag nur, wenn COLLECT_BAG an ist)
-            local bag = obj:FindFirstAncestor("PresentBag")
+            local tried = presentTried[obj]
 
-            if COLLECT_BAG or not bag then
-                consider(obj)
+            if tried and tick() - tried < PRESENT_IGNORE_TIME then
+                ignored = ignored + 1
+            else
+                table.insert(list, obj)
             end
         end
     end
 
-    if #list == 0 then
-        presentDebug(string.format("Ordner gefunden (%d Objekte darin), Prompts: %d, davon aus: %d, kürzlich benutzt: %d",
-            #folder:GetDescendants(), total, disabled, ignored))
+    if #list == 0 and total > 0 then
+        presentDebug(string.format("%d Geschenke da, alle kürzlich schon besucht", total))
     end
 
     local root = getRoot()
     table.sort(list, function(a, b)
-        local pa = getPromptPosition(a)
-        local pb = getPromptPosition(b)
+        local pa = getPresentPosition(a)
+        local pb = getPresentPosition(b)
         if not pa then return false end
         if not pb then return true end
         return (pa - root.Position).Magnitude < (pb - root.Position).Magnitude
     end)
 
     return list
+end
+
+-- teleportiert den Charakter zum Geschenk selbst (gibt false zurück, wenn keine Position gefunden wurde)
+local function teleportToPresent(obj)
+    local pos = getPresentPosition(obj)
+
+    if not pos then
+        if PRESENT_SEARCH_DEBUG then
+            print("[Geschenke] keine Position für " .. obj:GetFullName() .. ", kein Teleport")
+        end
+        return false
+    end
+
+    -- bei Streaming: die Gegend ums Geschenk vorab laden lassen (höchstens 2 Sekunden)
+    if workspace.StreamingEnabled then
+        pcall(function()
+            player:RequestStreamAroundAsync(pos, 2)
+        end)
+    end
+
+    local char = getCharacter()
+    local root = getRoot()
+
+    char:PivotTo(CFrame.new(pos + PRESENT_TP_OFFSET))
+    root.AssemblyLinearVelocity = Vector3.zero
+
+    if PRESENT_SEARCH_DEBUG then
+        print(string.format("[Geschenke] Teleport zu %s (%.0f, %.0f, %.0f)", obj.Name, pos.X, pos.Y, pos.Z))
+    end
+
+    return true
+end
+
+-- wartet nach dem Teleport, bis der Prompt im Geschenk geladen und aktiv ist
+-- gibt den Prompt zurück, sonst nil und den Grund
+local function waitForPresentPrompt(obj, timeout)
+    local start = tick()
+    local prompt
+
+    while presentFarm and obj.Parent and tick() - start < timeout do
+        prompt = findPresentPrompt(obj)
+
+        if prompt and prompt.Enabled then
+            return prompt
+        end
+
+        task.wait(0.1)
+    end
+
+    if not obj.Parent then
+        return nil, "verschwunden, bevor es geöffnet wurde"
+    elseif prompt then
+        return nil, "Prompt " .. prompt.Name .. " ist da, aber aus (Enabled = false)"
+    end
+
+    return nil, "kein ProximityPrompt geladen (" .. #obj:GetDescendants() .. " Objekte im Geschenk)"
 end
 
 -- teleportiert den Charakter zum Geschenk (gibt false zurück, wenn keine Position gefunden wurde)
@@ -715,9 +837,9 @@ end
 local function startPresentFarm()
     task.spawn(function()
         while presentFarm do
-            local prompts = getPresentPrompts()
+            local presents = getPresents()
 
-            if #prompts > 0 then
+            if #presents > 0 then
                 -- Stelle merken, an der er vor den Geschenken stand
                 local savedCFrame = getCharacter():GetPivot()
 
@@ -737,33 +859,62 @@ local function startPresentFarm()
                 end
 
                 -- alle Geschenke nacheinander einsammeln
-                while presentFarm and #prompts > 0 do
-                    local prompt = prompts[1]
+                while presentFarm and #presents > 0 do
+                    local present = presents[1]
+                    local name = present.Name
 
-                    -- erst hin teleportieren, dann einsammeln
-                    if teleportToPrompt(prompt) then
+                    -- 0. ist das Geschenk schon geladen und fällt noch: erst landen lassen
+                    waitForLanding(present)
+
+                    -- 1. zum Geschenk selbst teleportieren (auch wenn es noch nicht geladen ist)
+                    if present.Parent and teleportToPresent(present) then
                         task.wait(PRESENT_TP_WAIT)
 
-                        if presentFarm and prompt.Parent and prompt.Enabled then
-                            usePrompt(prompt)
+                        -- 2. warten, bis der Prompt geladen und aktiv ist
+                        local prompt, reason = waitForPresentPrompt(present, PRESENT_LOAD_TIMEOUT)
+
+                        if prompt then
+                            -- 3. jetzt ist es geladen: falls es noch fällt, landen lassen,
+                            --    dann zur echten Stelle (der Pivot war evtl. noch die Abwurfstelle)
+                            waitForLanding(present)
+
+                            local promptPos = getPromptPosition(prompt)
+                            local root = getRoot()
+
+                            if promptPos and (promptPos - root.Position).Magnitude > 6 then
+                                if PRESENT_SEARCH_DEBUG then
+                                    print(string.format("[Geschenke] %s liegt %.0f Studs weiter weg, teleportiere nach",
+                                        name, (promptPos - root.Position).Magnitude))
+                                end
+
+                                teleportToPrompt(prompt)
+                                task.wait(0.2)
+                            end
+
+                            -- 4. E drücken
+                            if presentFarm and promptStillOpen(prompt) then
+                                usePrompt(prompt)
+                            end
+                        elseif PRESENT_SEARCH_DEBUG then
+                            print("[Geschenke] " .. name .. ": " .. reason)
                         end
                     end
 
-                    presentTried[prompt] = tick()
+                    presentTried[present] = tick()
 
                     if PRESENT_WAIT > 0 then
                         task.wait(PRESENT_WAIT)
                     end
 
-                    prompts = getPresentPrompts()
+                    presents = getPresents()
 
                     -- keins mehr da? kurz warten, ob noch weitere Geschenke erscheinen
-                    if #prompts == 0 and PRESENT_GRACE_TIME > 0 then
+                    if #presents == 0 and PRESENT_GRACE_TIME > 0 then
                         local graceStart = tick()
 
-                        while presentFarm and #prompts == 0 and tick() - graceStart < PRESENT_GRACE_TIME do
+                        while presentFarm and #presents == 0 and tick() - graceStart < PRESENT_GRACE_TIME do
                             task.wait(0.1)
-                            prompts = getPresentPrompts()
+                            presents = getPresents()
                         end
                     end
                 end
