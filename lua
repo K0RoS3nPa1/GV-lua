@@ -536,6 +536,18 @@ local function getPromptPosition(prompt)
     return nil
 end
 
+local PRESENT_STRICT_NAMES = false -- true = nur Present1, Present2, ... mit Prompt "OpenPrompt"; false = jeder aktive Prompt im Ordner zählt
+local PRESENT_SEARCH_DEBUG = true -- true = schreibt alle 5 Sekunden in die Konsole (F9), was die Geschenksuche findet
+local presentLastDebug = 0
+
+-- schreibt (höchstens alle 5 Sekunden) in die Konsole, was die Suche gefunden hat
+local function presentDebug(text)
+    if PRESENT_SEARCH_DEBUG and tick() - presentLastDebug >= 5 then
+        presentLastDebug = tick()
+        print("[Geschenke] " .. text)
+    end
+end
+
 -- liefert die OpenPrompts aller vorhandenen Geschenke (und des PresentBag), das nächste zuerst
 local function getPresentPrompts()
     local list = {}
@@ -543,8 +555,11 @@ local function getPresentPrompts()
     local folder = workspace:FindFirstChild(PRESENT_FOLDER)
 
     if not folder then
+        presentDebug("Ordner workspace." .. PRESENT_FOLDER .. " nicht gefunden")
         return list
     end
+
+    local total, disabled, ignored = 0, 0, 0
 
     -- Einträge von Prompts aufräumen, die es nicht mehr gibt
     for p in pairs(presentTried) do
@@ -553,23 +568,56 @@ local function getPresentPrompts()
         end
     end
 
+    -- prüft einen gefundenen Prompt und nimmt ihn in die Liste auf
+    local function consider(prompt)
+        if seen[prompt] then
+            return
+        end
+
+        seen[prompt] = true
+        total = total + 1
+
+        if not prompt.Enabled then
+            disabled = disabled + 1
+            return
+        end
+
+        local tried = presentTried[prompt]
+
+        if tried and tick() - tried < PRESENT_IGNORE_TIME then
+            ignored = ignored + 1
+            return
+        end
+
+        table.insert(list, prompt)
+    end
+
     for _, obj in ipairs(folder:GetDescendants()) do
-        -- Present1, Present2, ... und (wenn gewünscht) PresentBag, egal ob Model oder Part
-        local isPresent = string.match(obj.Name, "^Present%d+$") or (COLLECT_BAG and obj.Name == "PresentBag")
+        if PRESENT_STRICT_NAMES then
+            -- Present1, Present2, ... und (wenn gewünscht) PresentBag, egal ob Model oder Part
+            local isPresent = string.match(obj.Name, "^Present%d+$") or (COLLECT_BAG and obj.Name == "PresentBag")
 
-        if isPresent then
-            local prompt = obj:FindFirstChild(PRESENT_PROMPT, true)
+            if isPresent then
+                local prompt = obj:FindFirstChild(PRESENT_PROMPT, true)
 
-            if prompt and prompt:IsA("ProximityPrompt") and prompt.Enabled and not seen[prompt] then
-                seen[prompt] = true
-
-                local tried = presentTried[prompt]
-
-                if not (tried and tick() - tried < PRESENT_IGNORE_TIME) then
-                    table.insert(list, prompt)
+                if prompt and prompt:IsA("ProximityPrompt") then
+                    consider(prompt)
                 end
             end
+        elseif obj:IsA("ProximityPrompt") then
+            -- jeder Prompt im Ordner, egal wie Geschenk und Prompt heißen
+            -- (das PresentBag nur, wenn COLLECT_BAG an ist)
+            local bag = obj:FindFirstAncestor("PresentBag")
+
+            if COLLECT_BAG or not bag then
+                consider(obj)
+            end
         end
+    end
+
+    if #list == 0 then
+        presentDebug(string.format("Ordner gefunden (%d Objekte darin), Prompts: %d, davon aus: %d, kürzlich benutzt: %d",
+            #folder:GetDescendants(), total, disabled, ignored))
     end
 
     local root = getRoot()
@@ -588,6 +636,9 @@ end
 local function teleportToPrompt(prompt)
     local pos = getPromptPosition(prompt)
     if not pos then
+        if PRESENT_SEARCH_DEBUG then
+            print("[Geschenke] keine Position für " .. prompt:GetFullName() .. ", kein Teleport")
+        end
         return false
     end
 
